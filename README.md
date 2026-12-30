@@ -1,19 +1,35 @@
 # SentimentScope
 
-A transformer sentiment classifier built from scratch in PyTorch, and an investigation into why
-its first version was beaten by a simple baseline.
+**A transformer built from scratch in PyTorch that classifies movie reviews, and a study of what was
+holding it back.**
 
-The first version, written as a course notebook, reached 77% test accuracy on IMDB movie reviews.
-TF-IDF with logistic regression gets 90.5%. I listed four suspected problems, fixed them one at a
-time, and measured each fix over three random seeds.
+My first version reached 77% test accuracy on IMDB, while a simple word-counting model gets 90.5%. I listed
+four suspected problems, fixed them one at a time, and measured each fix over three random seeds. Test
+accuracy rose from **77.8% to 85.0%**, and nearly all of the gain came from one fix.
 
 ![Test accuracy after each fix](results/ablation.png)
 
+## Results
+
+| Model | Test accuracy |
+|---|---|
+| Original model | 77.8 ± 0.5 |
+| + padding mask | 77.7 ± 0.1 |
+| + bidirectional attention | 78.8 ± 0.1 |
+| + 256 tokens (was 128) | 83.1 ± 0.2 |
+| **+ 512 tokens (final model)** | **85.0 ± 0.1** |
+| TF-IDF + logistic regression | 90.5 |
+| DistilBERT, fine-tuned | 92.9 |
+
+Percent on the 25,000 official test reviews. Each "+" row adds to the one above. The transformer rows are
+mean ± standard deviation over three seeds; the last two rows are single runs. Validation scores are in
+[results/table.md](results/table.md).
+
 ## Try it
 
-The trained model is included, so there is nothing to train or download. You need Python 3.10 or newer.
+The trained model is included. You need Python 3.10 or newer, and no GPU.
 
-Run these in the project folder. On Windows (Command Prompt):
+Windows (Command Prompt), in the project folder:
 
 ```bat
 py -m venv .venv
@@ -22,7 +38,7 @@ pip install -e ".[app]"
 python app.py
 ```
 
-On macOS or Linux:
+macOS or Linux:
 
 ```bash
 python3 -m venv .venv
@@ -35,31 +51,16 @@ The demo opens at http://127.0.0.1:7860. It rates the whole review, then each se
 
 ![The demo rating a mixed review](results/demo.png)
 
-Or from the command line:
+There is a command line version too:
 
 ```bash
 python -m sentimentscope.predict "The acting was superb and I cried at the end."
 ```
 
-## Results
-
-Accuracy in percent, mean ± standard deviation over seeds. Each "+" row adds to the one above.
-
-| Model | Validation | Test | Seeds |
-|---|---|---|---|
-| Original model | 78.7 ± 0.6 | 77.8 ± 0.5 | 3 |
-| + padding mask | 78.8 ± 0.5 | 77.7 ± 0.1 | 3 |
-| + bidirectional attention | 79.6 ± 0.9 | 78.8 ± 0.1 | 3 |
-| + 256 tokens (was 128) | 84.4 ± 0.5 | 83.1 ± 0.2 | 3 |
-| **+ 512 tokens** | **85.6 ± 0.5** | **85.0 ± 0.1** | 3 |
-| TF-IDF + logistic regression | 90.0 | 90.5 | 1 |
-| DistilBERT, fine-tuned | 92.1 | 92.9 | 1 |
-
 ## What I found
 
-**Cut-off reviews were the main problem.** The original model read 128 tokens, but most reviews are
-longer. Reading 512 raised test accuracy by 6.3 points, out of 7.3 gained in total. The original
-model got worse as reviews got longer; the final one holds up much better:
+**Cut-off reviews were the main problem.** The original model read only 128 tokens, and 87% of test reviews
+are longer. Reading 512 gave 6.3 of the 7.3 points gained, and helped long reviews most:
 
 | Review length (tokens) | Original | Final |
 |---|---|---|
@@ -68,49 +69,52 @@ model got worse as reviews got longer; the final one holds up much better:
 | 257-512 | 74.0 | 85.2 |
 | over 512 | 69.5 | 81.0 |
 
-**Bidirectional attention helped a little** (+1.0 points). The original attention was causal, so each
-token saw only the tokens before it. That suits text generation, not classification.
+**Bidirectional attention helped a little (+1.0 point).** The original attention was causal: each token saw
+only the ones before it. Generating text needs that, but a classifier has the whole review in front of it.
 
-**The padding bug was real but made no measurable difference.** The original model attended to padding
-and averaged it like real text. At 128 tokens few reviews need any padding, so there was little to
-fix. The mask matters for correctness: without it, a prediction depends on how much padding is added.
+**The padding bug was real, but fixing it changed nothing measurable.** The original model treated padding as
+words. At 128 tokens few reviews are padded, so little was lost. The fix still matters: without it, a
+prediction depends on how much padding is added.
 
-**The validation leak was real but its effect was small.** IMDB has many reviews per film. With a random
-split, 97% of validation reviews are about films also seen in training. I split by film instead. The
-gap between validation and test accuracy went from 1.6 to 0.9 points, which is within the noise of
-three seeds.
+**The validation set was leaking, with a small effect.** IMDB has many reviews per film, and with a random
+split 97% of validation reviews were about films also in training. Splitting by film narrowed the gap between
+validation and test accuracy from 1.6 to 0.9 points, which is within the noise of three seeds.
 
-**The baseline still wins.** The transformer has to learn word meanings from 22,493 reviews, while single
-words and word pairs already carry most of the signal here. DistilBERT, which starts from pretrained
-language knowledge, does beat the baseline, with 14 times as many parameters (67.0M against 4.8M).
+**The simple baseline still wins.** My likely explanation: single words carry most of the signal, and TF-IDF
+uses them directly, while the transformer must learn what every word means from 22,493 reviews. DistilBERT
+starts with that knowledge and beats both, with 14 times the parameters (67.0M against 4.8M).
 
-**What still goes wrong.** The final model misses sarcasm: it rates *"Great cast, beautiful sets, and
-still two hours I will never get back"* 99.8% positive. Several of its most confident "mistakes" are
-glowing reviews labelled negative, which look like sarcasm or wrong labels. See
-[results/errors.md](results/errors.md).
+## Where it fails
 
-**Give it a few sentences.** It was trained on full reviews and is weaker on single short ones. On 20
-short sentences I wrote as a quick check, it got 15 right. It missed *"I would not recommend it"* and
-*"Boring and far too long"*.
+- **Sarcasm.** It rates *"Great cast, beautiful sets, and still two hours I will never get back"* 99.8%
+  positive.
+- **Very short text.** It was trained on full reviews. In a quick check on 20 short sentences it got 15 right,
+  and missed *"I would not recommend it"*.
+- **Questionable labels.** Several of its most confident errors are glowing reviews labelled negative. See the
+  [error analysis](results/errors.md).
 
-## Design choices
+## How it works
 
-- **Masking happens in two places.** Padding is blocked in attention, by setting its scores to minus
-  infinity before the softmax, and it is also left out of the final average. Fixing only one would still
-  let padding change the prediction. A test checks that adding padding leaves the output unchanged.
-- **Bidirectional attention.** A causal mask stops a model that writes text from seeing the answer. A
-  classifier has the whole review in front of it, so the mask only hides useful context.
-- **Mean pooling.** Averaging the token vectors gives one vector per review whatever its length, and lets
-  every token contribute to the decision.
-- **Longer input has a price.** Attention compares every token with every other, so its cost grows with the
-  square of the length. Batching reviews of similar length keeps padding, and wasted work, low.
-- **Validation split by film.** The test set shares almost no films with training (1 of 3,581), so the
-  validation set should not either. Otherwise it measures an easier task than the test does.
-- **Three seeds.** Results from a single seed vary by about half a point, more than the padding fix changed
-  anything. Without repeats, that noise could pass for an improvement.
-- **The test set never chooses anything.** Epochs and the baseline's settings were picked on validation.
+A review is split into word pieces, and each becomes a 128-number vector with its position added. Four
+transformer blocks with four attention heads each let the tokens exchange information. The token vectors are
+then averaged, and a linear layer turns the average into a verdict. Attention is written by hand in
+[model.py](src/sentimentscope/model.py).
 
-## Reproduce the results
+The choices that mattered:
+
+- **Padding is masked twice:** in attention, and in the final average. Fixing only one would still let padding
+  change the prediction. A test checks that it doesn't.
+- **Reviews of similar length are batched together.** The cost of attention grows with the square of the
+  length, so this avoids a lot of wasted work.
+- **Validation is split by film,** because the test set shares almost no films with training (1 of 3,581).
+- **Every setup is trained three times.** Seeds alone move the score by about half a point, enough to pass for
+  an improvement.
+- **The test set is never used to choose anything.** Epochs and baseline settings are picked on validation.
+
+Training uses AdamW with a learning rate of 3e-4 for 6 epochs, and keeps the epoch with the best validation
+accuracy.
+
+## Reproduce it
 
 ```bash
 pip install -e ".[pretrained,dev]"
@@ -118,51 +122,27 @@ pip install -e ".[pretrained,dev]"
 
 | Command | What it does |
 |---|---|
-| `python -m sentimentscope.predict --test` | Check the included model on the 25,000 test reviews |
-| `python -m sentimentscope.baseline` | TF-IDF baseline, under a minute on a CPU |
+| `pytest` | Run the tests |
+| `python -m sentimentscope.predict --test` | Score the included model on the test set |
+| `python -m sentimentscope.baseline` | Train the TF-IDF baseline, under a minute on a CPU |
 | `python -m sentimentscope.train --name my-model --max-length 512` | Train one model (GPU recommended) |
-| `python -m sentimentscope.ablation` | All 18 runs, about an hour on a GPU; skips runs already in `results/runs` |
+| `python -m sentimentscope.ablation` | Run the ablation, about an hour on a GPU; skips runs in `results/runs` |
 | `python -m sentimentscope.distilbert` | Fine-tune DistilBERT (GPU) |
-| `python -m sentimentscope.report` | Rebuild the table, chart and error analysis (needs the ablation checkpoints) |
-| `pytest` | Tests |
+| `python -m sentimentscope.report` | Rebuild the table, chart and error analysis from the ablation |
 
-The dataset (80 MB) downloads itself on first use. [notebooks/colab.ipynb](notebooks/colab.ipynb) runs
-the experiments on a free Colab GPU.
+The dataset (80 MB) downloads itself on first use. No GPU? [This notebook](notebooks/colab.ipynb) runs the
+experiments on Google Colab.
 
-## Project layout
+## Limits
 
-```
-app.py                  browser demo
-models/                 the trained model
-src/sentimentscope/
-    data.py             download, film-level split, tokenizing, batching
-    model.py            the transformer
-    train.py            training loop
-    predict.py          use the trained model
-    baseline.py         TF-IDF + logistic regression
-    ablation.py         one fix at a time, three seeds each
-    distilbert.py       pretrained comparison
-    report.py           table, chart, error analysis
-results/                saved scores and figures
-tests/
-```
-
-## Method
-
-- **Model:** 4 pre-norm transformer blocks, 4 heads, 128 dimensions, mean pooling. The code is in
-  [model.py](src/sentimentscope/model.py), and attention is written by hand.
-- **Data:** 22,493 training and 2,507 validation reviews with no film in common, plus the official
-  25,000-review test set.
-- **Training:** AdamW, learning rate 3e-4, 6 epochs. The epoch with the best validation accuracy is kept.
-- **"Original model"** is the notebook's architecture retrained in this code. HTML line breaks are now
-  removed, and the best epoch is kept instead of the last. It scores 77.8%; the notebook scored 77.0%.
-
-**Limits:** the baseline and DistilBERT were run once. 123 test reviews also appear word for word in the
-official training set. Fixes were added in one fixed order, so each gain depends on those before it.
+- "Original model" is the first version's architecture retrained in this code, with HTML line breaks removed
+  and the best epoch kept. It scores 77.8%; the first version itself scored 77.0%.
+- Fixes were added in one fixed order, so each gain depends on those before it.
+- 123 test reviews also appear word for word in the official training set.
 
 ## Credits
 
-The project began as a course assignment, and the original architecture followed its starter code. The
-restructured code, tests and experiments were developed with AI assistance (Claude Code).
-Data: [Maas et al., 2011](https://ai.stanford.edu/~amaas/data/sentiment/). The bundled vocabulary is from
+This began as a course assignment, and the original architecture followed its starter code. The restructured
+code, tests and experiments were developed with AI assistance (Claude Code). Data:
+[Maas et al., 2011](https://ai.stanford.edu/~amaas/data/sentiment/). The bundled vocabulary is from
 [bert-base-uncased](https://huggingface.co/google-bert/bert-base-uncased) (Apache 2.0).
