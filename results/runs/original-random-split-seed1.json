@@ -1,0 +1,50 @@
+{
+ "name": "original-random-split",
+ "seed": 1,
+ "split": "random",
+ "config": {
+  "vocab_size": 30522,
+  "num_classes": 2,
+  "d_embed": 128,
+  "num_layers": 4,
+  "num_heads": 4,
+  "dropout": 0.1,
+  "max_length": 128,
+  "causal": true,
+  "mask_padding": false
+ },
+ "history": [
+  {
+   "epoch": 1,
+   "loss": 0.6167880656454299,
+   "val": 0.7268
+  },
+  {
+   "epoch": 2,
+   "loss": 0.49041711835331386,
+   "val": 0.7588
+  },
+  {
+   "epoch": 3,
+   "loss": 0.4186783779727088,
+   "val": 0.7788
+  },
+  {
+   "epoch": 4,
+   "loss": 0.3667739348941379,
+   "val": 0.7896
+  },
+  {
+   "epoch": 5,
+   "loss": 0.31483497644000585,
+   "val": 0.782
+  },
+  {
+   "epoch": 6,
+   "loss": 0.2717122003396352,
+   "val": 0.7868
+  }
+ ],
+ "val": 0.7896,
+ "test": 0.77376
+}
