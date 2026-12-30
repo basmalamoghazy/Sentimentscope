@@ -9,6 +9,37 @@ accuracy rose from **77.8% to 85.0%**, and nearly all of the gain came from one 
 
 ![Test accuracy after each fix](results/ablation.png)
 
+## About the project
+
+**The task.** Read a movie review and decide whether it is positive or negative. The data is the IMDB
+dataset: 50,000 labelled reviews, half for training and half for testing, evenly split between the two
+classes.
+
+**The goal.** Not only a working classifier, but an explanation of its score. A neural network that loses to
+counting words has something to teach, so I treated the first version as a case to investigate.
+
+**What is in this repository**
+
+- A transformer written from scratch, including attention
+- A TF-IDF baseline and a fine-tuned DistilBERT to compare it with
+- An ablation study: 6 setups, 3 seeds each, 18 training runs
+- The trained model, a browser demo and a command line tool
+- Automated tests, and a notebook to rerun everything on a free GPU
+
+### What was done, step by step
+
+1. **Built a first version.** A small transformer in a notebook, trained from scratch. It reached 77%.
+2. **Checked it against something simple.** TF-IDF with logistic regression reached 90.5% in under a minute,
+   so something was limiting the transformer.
+3. **Listed four suspects.** Padding treated as real words, attention that only looks backwards, reviews cut
+   off at 128 tokens, and a validation set sharing films with training.
+4. **Made validation fair.** Rebuilt the split so that no film appears on both sides.
+5. **Tested one fix at a time.** Trained every setup with three seeds, to tell real gains from luck.
+6. **Compared with a pretrained model.** Fine-tuned DistilBERT on the same split: 92.9%.
+7. **Studied the errors.** Looked at accuracy by review length, the balance between classes, and the most
+   confident mistakes.
+8. **Made it usable.** Packaged the final model with a demo, a command line tool and tests.
+
 ## Results
 
 | Model | Test accuracy |
@@ -59,15 +90,18 @@ python -m sentimentscope.predict "The acting was superb and I cried at the end."
 
 ## What I found
 
-**Cut-off reviews were the main problem.** The original model read only 128 tokens, and 87% of test reviews
-are longer. Reading 512 gave 6.3 of the 7.3 points gained, and helped long reviews most:
+### Cut-off reviews were the main problem
 
-| Review length (tokens) | Original | Final |
-|---|---|---|
-| up to 128 | 83.6 | 86.6 |
-| 129-256 | 80.2 | 85.8 |
-| 257-512 | 74.0 | 85.2 |
-| over 512 | 69.5 | 81.0 |
+The original model read only the first 128 tokens, and only 12% of training reviews are that short:
+
+![Distribution of review lengths with the three token limits](results/review_lengths.png)
+
+Reading 512 tokens gave 6.3 of the 7.3 points gained. The original model got steadily worse as reviews got
+longer. The final one stays close to level until reviews pass its own limit:
+
+![Accuracy by review length, original against final](results/accuracy_by_length.png)
+
+### The other three suspects mattered less
 
 **Bidirectional attention helped a little (+1.0 point).** The original attention was causal: each token saw
 only the ones before it. Generating text needs that, but a classifier has the whole review in front of it.
@@ -80,11 +114,25 @@ prediction depends on how much padding is added.
 split 97% of validation reviews were about films also in training. Splitting by film narrowed the gap between
 validation and test accuracy from 1.6 to 0.9 points, which is within the noise of three seeds.
 
-**The simple baseline still wins.** My likely explanation: single words carry most of the signal, and TF-IDF
+### The simple baseline still wins
+
+My likely explanation: single words carry most of the signal, and TF-IDF
 uses them directly, while the transformer must learn what every word means from 22,493 reviews. DistilBERT
 starts with that knowledge and beats both, with 14 times the parameters (67.0M against 4.8M).
 
+### More epochs would not help
+
+![Training loss and validation accuracy per epoch](results/training_curves.png)
+
+Training loss keeps falling, but validation accuracy levels off after epoch 4 or 5: from there the model is
+memorizing training reviews rather than learning anything general. Lines are means over three seeds, and
+shaded bands show the lowest and highest seed.
+
 ## Where it fails
+
+<img src="results/confusion_matrix.png" width="420" alt="Confusion matrix on the test set">
+
+- **Positive reviews.** It misses 18% of positive reviews but only 12% of negative ones, so it leans negative.
 
 - **Sarcasm.** It rates *"Great cast, beautiful sets, and still two hours I will never get back"* 99.8%
   positive.
@@ -95,9 +143,19 @@ starts with that knowledge and beats both, with 14 times the parameters (67.0M a
 
 ## How it works
 
-A review is split into word pieces, and each becomes a 128-number vector with its position added. Four
-transformer blocks with four attention heads each let the tokens exchange information. The token vectors are
-then averaged, and a linear layer turns the average into a verdict. Attention is written by hand in
+```mermaid
+flowchart TD
+    A["Review text"] --> B["Split into word pieces<br/>up to 512 tokens"]
+    B --> C["Token embedding + position embedding<br/>128 numbers per token"]
+    C --> D["Transformer block x 4<br/>4-head attention, then feed-forward"]
+    D --> E["Average over real tokens<br/>padding left out"]
+    E --> F["Linear layer"]
+    F --> G["Positive or negative"]
+```
+
+In each block, attention lets every token gather information from the others, and the feed-forward layer then
+processes each token by itself. Averaging turns any number of tokens into one vector for the classifier. The
+model has 4.8M parameters, most of them in the token embeddings. Attention is written by hand in
 [model.py](src/sentimentscope/model.py).
 
 The choices that mattered:
@@ -128,10 +186,31 @@ pip install -e ".[pretrained,dev]"
 | `python -m sentimentscope.train --name my-model --max-length 512` | Train one model (GPU recommended) |
 | `python -m sentimentscope.ablation` | Run the ablation, about an hour on a GPU; skips runs in `results/runs` |
 | `python -m sentimentscope.distilbert` | Fine-tune DistilBERT (GPU) |
-| `python -m sentimentscope.report` | Rebuild the table, chart and error analysis from the ablation |
+| `python -m sentimentscope.report` | Rebuild the table, ablation chart and error analysis after an ablation |
+| `python -m sentimentscope.figures` | Redraw the other figures, a few minutes on a CPU |
 
 The dataset (80 MB) downloads itself on first use. No GPU? [This notebook](notebooks/colab.ipynb) runs the
 experiments on Google Colab.
+
+### Project layout
+
+```
+app.py                  browser demo
+models/                 the trained model
+notebooks/              rerun the experiments on Colab
+results/                scores, figures and error analysis
+src/sentimentscope/
+    data.py             download, split by film, tokenize, batch
+    model.py            the transformer
+    train.py            training loop
+    predict.py          use the trained model
+    baseline.py         TF-IDF + logistic regression
+    ablation.py         one fix at a time, three seeds each
+    distilbert.py       pretrained comparison
+    report.py           results table and error analysis
+    figures.py          the other figures
+tests/                  automated tests
+```
 
 ## Limits
 
@@ -140,9 +219,3 @@ experiments on Google Colab.
 - Fixes were added in one fixed order, so each gain depends on those before it.
 - 123 test reviews also appear word for word in the official training set.
 
-## Credits
-
-This began as a course assignment, and the original architecture followed its starter code. The restructured
-code, tests and experiments were developed with AI assistance (Claude Code). Data:
-[Maas et al., 2011](https://ai.stanford.edu/~amaas/data/sentiment/). The bundled vocabulary is from
-[bert-base-uncased](https://huggingface.co/google-bert/bert-base-uncased) (Apache 2.0).
